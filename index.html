@@ -115,6 +115,10 @@
   .exporting{box-shadow:none;min-height:0 !important;}
   .exporting .drag-handle,.exporting .bio-controls,.exporting .photo-edit,.exporting .photo-zoom,.exporting .pan-hint{display:none !important;}
   .exporting .bio{background:#fff !important;page-break-inside:avoid;}
+  /* during export the photo circle (fill + accent ring) is drawn straight into the
+     PDF as one image; hide the CSS ring + gradient so html2canvas doesn't draw a
+     second, slightly-misaligned ring underneath it */
+  .exporting .photo{border-color:transparent !important;background:none !important;}
 
   /* modal */
   .modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:100;padding:20px;}
@@ -149,7 +153,7 @@
   <div class="topbar">
     <div>
       <h1>Faculty &amp; Staff Bio Layout</h1>
-      <div class="sub ui">Blair Academy · Communications Office · build v7</div>
+      <div class="sub ui">Blair Academy · Communications Office</div>
     </div>
     <div class="actions">
       <button class="btn-ghost ui" onclick="openAbout()">About this app</button>
@@ -535,6 +539,9 @@ function exportPDF(){
       wIn: wPx*inPerPx,
       hIn: hPx*inPerPx
     };
+    // resolved accent color for this bio's ring (baked into the circle image).
+    // read the --accent custom property, since .exporting sets the CSS border transparent
+    b._acc=getComputedStyle(ph.closest('.bio')).getPropertyValue('--accent').trim()||'#004b8d';
     photoJobs.push(job);
     // hide the on-screen photo fill during the text/layout capture so it doesn't
     // get rendered (blurry) by html2canvas — we draw it ourselves afterward.
@@ -559,6 +566,10 @@ function exportPDF(){
       let wPct=baseW*pz, hPct=baseH*pz;
       const minSide=Math.min(wPct,hPct);
       if(minSide<100){ const k=100/minSide; wPct*=k; hPct*=k; }
+      // Mirror the ON-SCREEN model exactly: the photo background covers the FULL
+      // circle (all of SS), and the accent ring is painted ON TOP of the rim
+      // (border-box: the 3px border overlaps the outer edge of the fill). This is
+      // the same geometry as applyPhotoBg, so face size/framing match the app.
       const drawW=wPct/100*SS, drawH=hPct/100*SS;
       // focus fraction of the image we want centered (matches background-position cX/cY)
       const fx=(b.fx!=null?b.fx:50)/100, fy=(b.fy!=null?b.fy:42)/100;
@@ -568,11 +579,18 @@ function exportPDF(){
       const overW=drawW-SS, overH=drawH-SS;
       let dx=-overW*cX, dy=-overH*cY;
       dx=Math.min(0,Math.max(SS-drawW,dx)); dy=Math.min(0,Math.max(SS-drawH,dy));
-      // clip to a circle so the photo is round in the PDF
-      ctx.save();ctx.beginPath();ctx.arc(SS/2,SS/2,SS/2,0,Math.PI*2);ctx.closePath();ctx.clip();
+      // 1) clip to the full circle and draw the photo edge-to-edge
+      ctx.save();
+      ctx.beginPath();ctx.arc(SS/2,SS/2,SS/2,0,Math.PI*2);ctx.closePath();ctx.clip();
       ctx.fillStyle='#fff';ctx.fillRect(0,0,SS,SS);
       ctx.drawImage(im,dx,dy,drawW,drawH);
       ctx.restore();
+      // 2) stroke the accent ring on top of the rim (3px of an 84px box), centered
+      //    on the circle edge so half sits inside like the CSS border does
+      const ringW=SS*(3/84);
+      ctx.lineWidth=ringW;
+      ctx.strokeStyle=b._acc||'#004b8d';
+      ctx.beginPath();ctx.arc(SS/2,SS/2,(SS-ringW)/2,0,Math.PI*2);ctx.stroke();
       res(cv.toDataURL('image/png'));
     };
     im.onerror=()=>res(null);
@@ -610,8 +628,9 @@ function exportPDF(){
         photoJobs.forEach(j=>{if(!j.url)return;
           const drawY=j.yIn+yOff;
           if(drawY+ j.hIn>0 && drawY<pageH){              // visible on this page
-            const bIn=3*inPerPx;                          // border width inset
-            pdf.addImage(j.url,'PNG',j.xIn+bIn,drawY+bIn,j.wIn-2*bIn,j.hIn-2*bIn);
+            // the circle image already includes the accent ring, so it fills the
+            // full photo box — draw it edge-to-edge (no border inset)
+            pdf.addImage(j.url,'PNG',j.xIn,drawY,j.wIn,j.hIn);
           }
         });
       }
